@@ -13,6 +13,7 @@ import {
   cameraDistance,
   outerOutline,
   classify,
+  defaultClassifyMethod,
   easeInOutCubic,
   greatCircle,
   pointInMultiPolygon,
@@ -360,6 +361,29 @@ export interface SceneStats {
   contextLost: boolean;
 }
 
+/** 场景内置处理(不经叠加图层插件)的图层类型。 */
+const SCENE_LAYER_TYPES = new Set(["choropleth", "label", "point", "line"]);
+
+/** 运行状态汇总:排查"为什么没显示 / 为什么卡住"时先看这里。 */
+export interface SceneDiagnostics {
+  mode: "globe" | "plane" | null;
+  focusId: string | null;
+  /** 是否空闲(whenIdle 会立即返回)。 */
+  idle: boolean;
+  busy: boolean;
+  transitioning: boolean;
+  /** 转场期间排队等待的帧。 */
+  pending: boolean;
+  fps: number;
+  /** 当前生效的叠加图层及其自报状态(如底图的瓦片加载情况)。 */
+  layers: Array<{ id: string; type: string; scene: "globe" | "plane"; state?: Record<string, unknown> }>;
+  /** 声明了但没有渲染器处理的图层(类型拼错、插件未注册)。 */
+  ignoredLayers: Array<{ id: string; type: string }>;
+  /** 最近的错误(最多 10 条,新的在后)。 */
+  errors: string[];
+  contextLost: boolean;
+}
+
 interface OverlayEntry {
   type: string;
   instance: OverlayInstance;
@@ -508,6 +532,9 @@ export class GeoScene implements SceneAdapter {
   private frameCount = 0;
   private lastTick = performance.now();
   private busy = false;
+  private idleWaiters: Array<(ok: boolean) => void> = [];
+  private recentErrors: string[] = [];
+  private warnedLayers = new Set<string>();
   private transitioning = false;
   private cameraDirty = false;
   private pending: EngineFrame | null = null;
@@ -778,17 +805,44 @@ export class GeoScene implements SceneAdapter {
     });
   }
 
-  /** 等待当前转场动画结束。 */
-  whenIdle(): Promise<void> {
-    if (!this.busy && !this.transitioning) return Promise.resolve();
-    return new Promise((resolve) => {
-      const off = this.on("transitionend", () => {
-        if (!this.busy && !this.transitioning) {
-          off();
-          resolve();
-        }
-      });
+  /** 是否空闲:没有层级转场、排队中的帧、镜头动画。 */
+  get idle(): boolean {
+    return !this.busy && !this.transitioning && !this.pending && !this.animator.has("camera") && !this.animator.has("transition:end");
+  }
+
+  /**
+   * 等待场景空闲(转场与镜头动画全部结束)。已空闲时立即 resolve;场景被释放(如上下文丢失后重建)时也会 resolve,不会一直挂起。
+   * 传 timeoutMs 时最多等这么久,返回值表示是否真的等到了空闲。
+   */
+  whenIdle(options: { timeoutMs?: number } = {}): Promise<boolean> {
+    if (this.disposed) return Promise.resolve(false);
+    if (this.idle) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const waiter = (ok: boolean) => {
+        if (timer) clearTimeout(timer);
+        resolve(ok);
+      };
+      this.idleWaiters.push(waiter);
+      if (options.timeoutMs !== undefined) {
+        timer = setTimeout(() => {
+          this.idleWaiters = this.idleWaiters.filter((w) => w !== waiter);
+          resolve(false);
+        }, options.timeoutMs);
+      }
     });
+  }
+
+  /** 每帧检查:转场标记残留时补发 transitionend,空闲后放行 whenIdle 的等待者。 */
+  private settleIdle(): void {
+    if (this.transitioning && !this.busy && !this.pending && !this.animator.has("camera") && !this.animator.has("transition:end")) {
+      this.endTransition();
+    }
+    if (this.idleWaiters.length && this.idle) {
+      const waiters = this.idleWaiters;
+      this.idleWaiters = [];
+      for (const w of waiters) w(true);
+    }
   }
 
   /** 将相机平滑飞到指定经纬度点位(支持 zoom / distance),动画结束时 resolve。 */
@@ -1173,6 +1227,9 @@ export class GeoScene implements SceneAdapter {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    const waiters = this.idleWaiters;
+    this.idleWaiters = [];
+    for (const w of waiters) w(false);
     this.detach();
     this.offEngine.forEach((off) => off());
     this.renderer.setAnimationLoop(null);
@@ -1502,8 +1559,45 @@ export class GeoScene implements SceneAdapter {
     };
   }
 
+  private recordError(message: string): void {
+    this.recentErrors.push(message);
+    if (this.recentErrors.length > 10) this.recentErrors.shift();
+  }
+
+  /** 声明了但没有渲染器处理的图层。 */
+  private ignoredLayers(frame: EngineFrame | null): Array<{ id: string; type: string }> {
+    return (frame?.layers ?? []).filter((l) => !SCENE_LAYER_TYPES.has(l.type) && !this.overlayPlugins.has(l.type)).map((l) => ({ id: l.id, type: l.type }));
+  }
+
+  /** 运行状态汇总(排查用),SceneHost.diagnostics() 会在此基础上加上宿主状态。 */
+  diagnostics(): SceneDiagnostics {
+    const layers: SceneDiagnostics["layers"] = [];
+    for (const [id, e] of this.globeOverlays) layers.push({ id, type: e.type, scene: "globe", state: e.instance.diagnostics?.() });
+    for (const [id, e] of this.view?.overlays ?? []) layers.push({ id, type: e.type, scene: "plane", state: e.instance.diagnostics?.() });
+    return {
+      mode: this.mode,
+      focusId: this.lastFrame?.drill.focusId ?? null,
+      idle: this.idle,
+      busy: this.busy,
+      transitioning: this.transitioning,
+      pending: !!this.pending,
+      fps: Math.round(this.fps * 10) / 10,
+      layers,
+      ignoredLayers: this.ignoredLayers(this.lastFrame),
+      errors: [...this.recentErrors],
+      contextLost: this.contextLost,
+    };
+  }
+
   /** 按帧中的图层规格创建 / 更新 / 移除叠加图层实例。 */
   private syncOverlays(entries: Map<string, OverlayEntry>, frame: EngineFrame, mode: OverlayMode, ctx: OverlayContext): void {
+    // 类型没有对应渲染器的图层会被静默忽略,第一次出现时提示(常见于类型拼错、自定义插件忘记注册)
+    for (const { id, type } of this.ignoredLayers(frame)) {
+      const key = `${id}|${type}`;
+      if (this.warnedLayers.has(key)) continue;
+      this.warnedLayers.add(key);
+      console.warn(`[geodive] 图层 "${id}" 的类型 "${type}" 没有渲染器处理,已忽略。检查类型拼写,自定义类型需先 registerOverlay(插件)。`);
+    }
     const wanted = frame.layers.filter((spec) => this.overlayPlugins.get(spec.type)?.modes.includes(mode));
     const keep = new Set(wanted.map((spec) => spec.id));
     for (const [id, entry] of entries) {
@@ -1523,7 +1617,8 @@ export class GeoScene implements SceneAdapter {
         entries.set(spec.id, entry);
       } catch (error) {
         entries.delete(spec.id);
-        console.error(`[geo-scene] 叠加图层 "${spec.id}"(${spec.type})创建失败`, error);
+        this.recordError(`叠加图层 "${spec.id}"(${spec.type})创建失败:${error instanceof Error ? error.message : String(error)}`);
+        console.error(`[geodive] 叠加图层 "${spec.id}"(${spec.type})创建失败`, error);
       }
     }
   }
@@ -1828,13 +1923,8 @@ export class GeoScene implements SceneAdapter {
     const scan = new THREE.Mesh(new THREE.RingGeometry(r * 0.955, r * 0.968, 96, 1, 0, Math.PI * 0.35), ringMaterial(0.42));
     scan.name = "scan";
     const inner = new THREE.Mesh(new THREE.RingGeometry(r * 0.86, r * 0.864, 160), ringMaterial(0.14));
-    const grid = new THREE.GridHelper(r * 2.6, 26, this.theme.accent, this.theme.accent);
-    grid.rotation.x = Math.PI / 2;
-    for (const material of [grid.material].flat()) {
-      material.transparent = true;
-      material.opacity = 0.05;
-      material.depthWrite = false;
-    }
+    // 网格铺得远大于任何视口,并随距离柔和淡出:叶子层级区域远小于视野、或宽屏容器时四周都不会露出网格边界
+    const grid = fadingGrid(r, this.theme.accent, 0.05);
     decor.add(grid, inner, outer, scan);
     view.group.add(decor);
     return decor;
@@ -1846,7 +1936,8 @@ export class GeoScene implements SceneAdapter {
     const labelSpec = this.layer<LabelLayerData>(frame, "label");
     const values = choropleth?.values ?? {};
     const present = [...view.plates.keys()].map((id) => values[id]).filter((v): v is number => Number.isFinite(v));
-    const scale = classify(present, choropleth?.method ?? (present.length >= 5 ? "quantile" : "linear"), 5, { domain: choropleth?.domain });
+    const classifyOptions = { domain: choropleth?.domain };
+    const scale = classify(present, choropleth?.method ?? defaultClassifyMethod(present, classifyOptions), 5, classifyOptions);
     const low = new THREE.Color(this.theme.plateLow);
     const high = new THREE.Color(this.theme.accent);
     const extrude = choropleth?.extrudeByValue ?? true;
@@ -2685,6 +2776,7 @@ export class GeoScene implements SceneAdapter {
     if (dt > 0) this.fps = this.fps ? this.fps * 0.95 + (1 / dt) * 0.05 : 1 / dt;
     if (this.contextLost) return;
     this.animator.tick(now);
+    this.settleIdle();
     this.applyZoomFade();
 
     if (this.globe && this.mode === "globe") {
@@ -2776,6 +2868,56 @@ function hashPhase(id: string): number {
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
   return ((h >>> 0) % 1000) / 1000;
+}
+
+/**
+ * 程序化网格:间距 0.1r,在 1.3r 内保持、到 6r 淡出为 0,平面尺寸 16r。
+ * 透明度通过 uOpacity(0..1,相对 base)参与淡入淡出,与 setMaterialsOpacity 约定一致。
+ */
+function fadingGrid(r: number, color: string, base: number): THREE.Mesh {
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uColor: { value: new THREE.Color(color) },
+      uBase: { value: base },
+      uOpacity: { value: 1 },
+      uCell: { value: r * 0.1 },
+      uFade: { value: new THREE.Vector2(r * 1.3, r * 6) },
+    },
+    vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      varying vec2 vP;
+      void main() {
+        vP = position.xy;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        #include <logdepthbuf_vertex>
+      }`,
+    fragmentShader: /* glsl */ `
+      #include <logdepthbuf_pars_fragment>
+      uniform vec3 uColor;
+      uniform float uBase;
+      uniform float uOpacity;
+      uniform float uCell;
+      uniform vec2 uFade;
+      varying vec2 vP;
+      void main() {
+        #include <logdepthbuf_fragment>
+        vec2 g = vP / uCell;
+        vec2 w = fwidth(g);
+        vec2 d = abs(fract(g - 0.5) - 0.5) / max(w, vec2(1e-6));
+        float line = 1.0 - clamp(min(d.x, d.y), 0.0, 1.0);
+        float fade = 1.0 - smoothstep(uFade.x, uFade.y, length(vP));
+        gl_FragColor = vec4(uColor, line * fade * uBase * uOpacity);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(r * 16, r * 16), material);
+  mesh.name = "grid";
+  mesh.raycast = () => {};
+  return mesh;
 }
 
 function setMaterialsOpacity(object: THREE.Object3D, k: number, relative = false): void {

@@ -7,7 +7,7 @@
 | 文件 | 触发 | 做什么 |
 |---|---|---|
 | [ci.yml](.github/workflows/ci.yml) | push 到 main、PR | 类型检查、单元测试、构建、发布演练（`npm publish --dry-run`） |
-| [release.yml](.github/workflows/release.yml) | 推送 `v*` tag | 校验 tag 与版本号 → 类型检查、测试 → 按 data → core → three 顺序发布 → 创建 GitHub Release |
+| [release.yml](.github/workflows/release.yml) | 推送 `v*` tag | 校验 tag 与版本号 → 类型检查、测试 → 按 data → core → three → geodive 顺序发布 → 创建 GitHub Release 并附上四个 `.tgz` |
 
 发布逻辑在 [scripts/release.mjs](scripts/release.mjs)，本地可以演练：
 
@@ -40,7 +40,7 @@ npm 的可信发布者（trusted publisher）只能在**已存在的包**上配�
 
 ### 3. 切换到 trusted publishing
 
-对 `@geodive/data`、`@geodive/core`、`@geodive/three` 三个包分别操作：npm 包页面 → Settings → **Trusted Publisher** → GitHub Actions：
+对 `@geodive/data`、`@geodive/core`、`@geodive/three`、`geodive` 四个包分别操作：npm 包页面 → Settings → **Trusted Publisher** → GitHub Actions：
 
 | 字段 | 值 |
 |---|---|
@@ -66,3 +66,12 @@ GitHub → Settings → Environments → `npm` → Required reviewers。设置�
 | `cannot publish over the previously published versions` | 该版本已存在。脚本会跳过已发布版本，出现此错说明有并发发布；npm 版本不能覆盖，改动请升版本号 |
 | 发布了一半（如 data 成功、core 失败） | 修复后在 Actions 里对同一 tag 点 Re-run，已发布的包会被跳过 |
 | 发错了版本 | 72 小时内可以 `npm unpublish @geodive/xxx@版本`，但同一版本号不能再次使用；更稳妥的做法是 `npm deprecate` 后发补丁版本 |
+
+## 新增包
+
+可信发布者只能配置在已存在的包上。新增一个发布包（如 `geodive` 单文件合集）时：
+
+1. 把目录加进 [scripts/packages.mjs](scripts/packages.mjs) 的 `PACKAGES`（按依赖顺序）。
+2. 第一次发布仍需要 `NPM_TOKEN`（见上文"首次发布"）。
+3. 发布成功后为新包配置可信发布者，再删除 token。
+

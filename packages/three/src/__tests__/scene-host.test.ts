@@ -276,3 +276,69 @@ describe("SceneHost", () => {
     expect(created[1].anchors[0].disposed).toBe(true);
   });
 });
+
+describe("SceneHost.whenIdle / drillTo / diagnostics", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** 场景转场一直没结束;dispose 时按 GeoScene 的约定以 false 放行等待者。 */
+  function stuckScenes() {
+    const { created, createScene } = factory();
+    const releases: Array<(ok: boolean) => void> = [];
+    const wrapped = (options: GeoSceneOptions) => {
+      const scene = createScene(options);
+      scene.whenIdle = (opts?: { timeoutMs?: number }) =>
+        new Promise<boolean>((resolve) => {
+          releases.push(resolve);
+          if (opts?.timeoutMs !== undefined) setTimeout(() => resolve(false), opts.timeoutMs);
+          const dispose = scene.dispose;
+          scene.dispose = () => {
+            resolve(false);
+            dispose();
+          };
+        });
+      return scene;
+    };
+    return { created, createScene: wrapped, releases };
+  }
+
+  it("等待期间场景因上下文丢失重建时,继续等新场景而不是挂起或提前返回", async () => {
+    const { created, createScene, releases } = stuckScenes();
+    const host = new SceneHost(base, { createScene, restoreWaitMs: 100 });
+    let result: boolean | null = null;
+    void host.whenIdle().then((ok) => (result = ok));
+    await vi.advanceTimersByTimeAsync(0);
+    created[0].options.onContextLost!();
+    await vi.advanceTimersByTimeAsync(100); // 重建
+    expect(created).toHaveLength(2);
+    expect(result).toBeNull(); // 旧场景被释放不算空闲
+    releases.at(-1)!(true); // 新场景转场结束
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result).toBe(true);
+  });
+
+  it("timeoutMs 到期返回 false;宿主 failed 时立即返回 false", async () => {
+    const { createScene } = stuckScenes();
+    const host = new SceneHost(base, { createScene });
+    const pending = host.whenIdle({ timeoutMs: 500 });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await pending).toBe(false);
+
+    const failing = factory([0, 1]);
+    const broken = new SceneHost(base, { createScene: failing.createScene, retryDelaysMs: [10], failedRetryMs: 0 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(broken.state).toBe("failed");
+    expect(await broken.whenIdle()).toBe(false);
+    expect(broken.diagnostics()).toMatchObject({ host: { status: "failed", lastError: "Error creating WebGL context" }, scene: null });
+  });
+
+  it("drillTo 等下钻与转场都完成;没有跳转时返回 false", async () => {
+    const { createScene } = factory();
+    const drillTo = vi.fn(async (id: string | null) => id !== "same");
+    const engine = { drill: { drillTo } } as unknown as GeoSceneOptions["engine"];
+    const host = new SceneHost({ ...base, engine }, { createScene });
+    expect(await host.drillTo("530000")).toBe(true);
+    expect(await host.drillTo("same")).toBe(false);
+    expect(drillTo).toHaveBeenCalledTimes(2);
+  });
+});

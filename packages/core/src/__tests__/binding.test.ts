@@ -75,3 +75,33 @@ describe("binding", () => {
     ]);
   });
 });
+
+describe("defaultClassifyMethod", () => {
+  it("稀疏计数、重复值多、给了 domain 时用线性,取值分散时用分位数", async () => {
+    const { defaultClassifyMethod } = await import("../binding");
+    // 16 个州市,13 个为 0:分位数会把 1 和 2 并进同一档
+    expect(defaultClassifyMethod([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 5])).toBe("linear");
+    expect(defaultClassifyMethod([3, 8, 1, 20, 55, 13, 2, 90])).toBe("quantile");
+    expect(defaultClassifyMethod([3, 8, 1, 20, 55, 13, 2, 90], { domain: [0, 100] })).toBe("linear");
+    expect(defaultClassifyMethod([1, 2, 3])).toBe("linear");
+    expect(defaultClassifyMethod([1, 1, 2, 2, 3, 3, 4, 4])).toBe("linear"); // 只有 4 种取值
+  });
+});
+
+describe("markerLabelVisible", () => {
+  it("labelMode 四种取值,labelOnHover 作为 hover 的旧写法", async () => {
+    const { markerLabelVisible } = await import("../layer-data");
+    const cases: Array<[Parameters<typeof markerLabelVisible>[0], boolean, boolean, boolean]> = [
+      [{}, false, false, true],
+      [{ labelMode: "none" }, true, true, false],
+      [{ labelMode: "hover" }, false, true, true],
+      [{ labelMode: "hover" }, false, false, false],
+      [{ labelMode: "hover" }, true, false, true],
+      [{ labelMode: "active" }, false, true, false],
+      [{ labelMode: "active" }, true, false, true],
+      [{ labelOnHover: true }, false, false, false],
+      [{ labelOnHover: true, labelMode: "always" }, false, false, true],
+    ];
+    for (const [data, active, hovered, expected] of cases) expect(markerLabelVisible(data, active, hovered)).toBe(expected);
+  });
+});

@@ -23,7 +23,7 @@ export interface ChoroplethLayerData {
   /** 区域 id → 数值。 */
   values: Record<string, number>;
   unit?: string;
-  /** 分级方式;缺省时 ≥5 个值用分位数(拉开色差),否则线性。 */
+  /** 分级方式。缺省自动选择(见 defaultClassifyMethod):给了 domain 或数据稀疏 / 重复多(如大部分为 0 的计数)时线性,取值分散时分位数。 */
   method?: ClassifyMethod;
   /** 板块高度随数值变化(默认 true)。 */
   extrudeByValue?: boolean;
@@ -194,11 +194,15 @@ export interface BasemapLayerData {
   /** 瓦片图层栈,自下而上(如天地图底图 + 注记)。 */
   sources: TileSource[];
   style?: BasemapStyle;
-  /** 铺设范围:当前层级范围的倍数,缺省 3(大于视野时按视野裁剪)。 */
+  /**
+   * 底图总是铺满视野,一般不需要设置以下三项:瓦片级别按每块瓦片在屏幕上的大小逐块决定(近处清晰、远处粗),
+   * 瓦片预算按画布面积自动估算。
+   */
+  /** 看到地平线时(镜头大角度倾斜)最远铺到当前层级范围的几倍,缺省 3。不影响清晰度。 */
   extent?: number;
-  /** 级别偏移:正数更清晰(瓦片更多),缺省 0。 */
+  /** 清晰度:+1 用高一级的瓦片(更清晰、注记更小,瓦片数约 4 倍),-1 反之。缺省 0,即瓦片约以原生尺寸显示。 */
   zoomOffset?: number;
-  /** 每个图层每级最多瓦片数,超过时自动降级,缺省 80。 */
+  /** 每个瓦片图层的瓦片数上限,缺省按画布面积自动估算。达到上限时部分区域用低一级瓦片,并在控制台警告一次。 */
   maxTiles?: number;
   /** 当此底图图层激活且场景 plateStyle 为 "auto" 时使用的板块样式(缺省:有 choropleth 用 "translucent",否则 "outline")。 */
   plateStyle?: PlateMode | PlateStyleOptions;
@@ -242,8 +246,27 @@ export interface MarkerLayerData {
   sizePx?: number;
   /** 是否按当前板块边界裁剪点位;默认 false(详图底图模式下允许边界周边点位显示)。 */
   clipToRegions?: boolean;
-  /** 仅在悬停或 active 时显示文字标签,默认 false。 */
+  /**
+   * 文字标签(MarkerDatum.label)何时显示:
+   * - "always"(缺省):一直显示;
+   * - "hover":悬停或 active 时显示;
+   * - "active":只有 active 的点位显示(用于"列表选中 → 地图上只显示选中项名称");
+   * - "none":不显示(只用图标,文字放在业务面板里)。
+   */
+  labelMode?: MarkerLabelMode;
+  /** @deprecated 用 labelMode: "hover" */
   labelOnHover?: boolean;
+}
+
+export type MarkerLabelMode = "always" | "hover" | "active" | "none";
+
+/** 按 labelMode 判断标签是否显示(渲染器共用)。 */
+export function markerLabelVisible(data: Pick<MarkerLayerData, "labelMode" | "labelOnHover">, active: boolean, hovered: boolean): boolean {
+  const mode = data.labelMode ?? (data.labelOnHover ? "hover" : "always");
+  if (mode === "always") return true;
+  if (mode === "none") return false;
+  if (mode === "active") return active;
+  return active || hovered;
 }
 
 export interface LayerDataMap {

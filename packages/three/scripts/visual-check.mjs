@@ -152,6 +152,17 @@ try {
   await captureTransition(page, "context", "重建后再次下钻");
   await expect((await crumbs(page)).includes("杭州市"), "[context] 重建后下钻失败");
   await checkFrameProbe(page, "context");
+
+  // 6. whenIdle 不挂起:下钻后立即等待空闲(接入方反馈 #14 的复现路径),跨地球 / 平面 / 叶子各走一遍
+  for (const id of ["330000", "330106", "330100", null, "330000"]) {
+    const result = await page.evaluate(async (target) => {
+      const t0 = performance.now();
+      await window.__geo.engine.drill.drillTo(target);
+      const ok = await window.__geo.host.whenIdle({ timeoutMs: 10000 });
+      return { ok, ms: Math.round(performance.now() - t0), diag: window.__geo.host.diagnostics().scene };
+    }, id);
+    await expect(result.ok === true, `[idle] drillTo(${id}) 后 whenIdle 未在 10s 内 resolve:${JSON.stringify(result.diag)}`);
+  }
 } catch (error) {
   failures.push(`脚本异常:${error.message}`);
 } finally {

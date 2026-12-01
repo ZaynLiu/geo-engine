@@ -1,0 +1,66 @@
+{
+  "name": "geodive",
+  "version": "0.1.2",
+  "type": "module",
+  "description": "geodive in one package: @geodive/data + @geodive/core + @geodive/three bundled into a single self-contained ESM file. For intranet / offline delivery — one tarball, no inter-package dependencies to resolve.",
+  "keywords": [
+    "gis",
+    "map",
+    "drill-down",
+    "three",
+    "globe",
+    "3d-map"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/kongusen/geo-engine/tree/main/packages/geodive#readme",
+  "bugs": "https://github.com/kongusen/geo-engine/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kongusen/geo-engine.git",
+    "directory": "packages/geodive"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./core": {
+      "types": "./dist/core.d.ts",
+      "import": "./dist/core.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs && node verify.mjs",
+    "typecheck": "true",
+    "prepack": "pnpm build"
+  },
+  "peerDependencies": {
+    "three": ">=0.170.0"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@geodive/core": "workspace:*",
+    "@geodive/data": "workspace:*",
+    "@geodive/three": "workspace:*",
+    "@types/three": "0.187.0",
+    "esbuild": "0.28.2",
+    "three": "0.187.0",
+    "typescript": "5.9.3"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

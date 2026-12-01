@@ -8,6 +8,7 @@ import {
   type PlateStyleSpec,
   type SceneAnchor,
   type SceneCameraInfo,
+  type SceneDiagnostics,
   type SceneEventMap,
   type ScenePickEvent,
   type SceneStats,
@@ -35,10 +36,18 @@ export interface HostedScene {
   unproject?(screenX: number, screenY: number): Position | null;
   createAnchor?(position: Position, element: HTMLElement, options?: AnchorOptions): SceneAnchor;
   on?<K extends keyof SceneEventMap>(event: K, handler: (payload: SceneEventMap[K]) => void): Unsubscribe;
-  whenIdle?(): Promise<void>;
+  whenIdle?(options?: { timeoutMs?: number }): Promise<boolean | void>;
+  /** 运行状态汇总(排查用)。 */
+  diagnostics?(): SceneDiagnostics;
   registerOverlay(plugin: OverlayPlugin): void;
   stats(): SceneStats;
   dispose(): void;
+}
+
+export interface SceneHostDiagnostics {
+  host: { status: SceneHostStatus; builds: number; lastError: string | null };
+  /** 场景尚未创建成功时为 null。 */
+  scene: SceneDiagnostics | null;
 }
 
 export interface SceneHostOptions {
@@ -230,13 +239,76 @@ export class SceneHost {
     });
   }
 
-  whenIdle(): Promise<void> {
-    return this.current?.whenIdle ? this.current.whenIdle() : Promise.resolve();
+  /**
+   * 等待场景空闲(层级转场与镜头动画全部结束)。
+   * - 已空闲时立即 resolve(true);
+   * - 等待期间场景因上下文丢失重建时,继续等新场景,不会挂起;
+   * - 宿主处于 failed 或已释放时 resolve(false);
+   * - 传 timeoutMs 时最多等这么久,超时 resolve(false)。
+   */
+  async whenIdle(options: { timeoutMs?: number } = {}): Promise<boolean> {
+    const deadline = options.timeoutMs !== undefined ? performance.now() + options.timeoutMs : Infinity;
+    while (!this.disposed && this.status !== "failed") {
+      const left = deadline - performance.now();
+      if (left <= 0) return false;
+      const scene = this.current;
+      if (!scene || this.status !== "ready") {
+        if (!(await this.waitReady(left))) return false;
+        continue;
+      }
+      if (!scene.whenIdle) return true;
+      const ok = await scene.whenIdle(Number.isFinite(left) ? { timeoutMs: left } : {});
+      if (ok !== false) return true;
+      // 场景被替换(重建)时继续等新场景;否则是超时
+      if (this.current === scene) return false;
+    }
+    return false;
+  }
+
+  /**
+   * 跳到某个区域并等转场结束:engine.drill.drillTo + whenIdle 的合并写法,适合"列表点选 → 地图到位后再推数据"。
+   * 返回 false 表示没有跳转(已在该区域、被守卫拦截、区域不存在等)或等待超时。
+   */
+  async drillTo(id: string | null, options: { timeoutMs?: number } = {}): Promise<boolean> {
+    const moved = await this.sceneOptions.engine.drill.drillTo(id);
+    const idle = await this.whenIdle(options);
+    return moved && idle;
+  }
+
+  private readyWaiters: Array<() => void> = [];
+  private lastError: string | null = null;
+
+  private waitReady(timeoutMs: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const done = () => {
+        if (timer) clearTimeout(timer);
+        resolve(true);
+      };
+      this.readyWaiters.push(done);
+      if (Number.isFinite(timeoutMs)) {
+        timer = setTimeout(() => {
+          this.readyWaiters = this.readyWaiters.filter((w) => w !== done);
+          resolve(false);
+        }, timeoutMs);
+      }
+    });
   }
 
   registerOverlay(plugin: OverlayPlugin): void {
     this.overlays.push(plugin);
     this.current?.registerOverlay(plugin);
+  }
+
+  /**
+   * 运行状态汇总:宿主状态(ready / recovering / failed、重建次数、最近一次失败原因)+ 场景状态(转场、各图层自报状态、
+   * 被忽略的图层、最近错误)。排查"为什么没显示 / 为什么卡住"时先打印它。
+   */
+  diagnostics(): SceneHostDiagnostics {
+    return {
+      host: { status: this.status, builds: this.builds, lastError: this.lastError },
+      scene: this.current?.diagnostics?.() ?? null,
+    };
   }
 
   stats(): (SceneStats & { builds: number; status: SceneHostStatus }) | null {
@@ -252,6 +324,9 @@ export class SceneHost {
 
   dispose(): void {
     this.disposed = true;
+    const waiters = this.readyWaiters;
+    this.readyWaiters = [];
+    for (const w of waiters) w();
     this.clearTimer();
     this.events.clear();
     for (const a of [...this.anchors]) a.inner?.dispose();
@@ -334,6 +409,13 @@ export class SceneHost {
     if (this.disposed) return;
     const changed = status !== this.status;
     this.status = status;
+    if (error) this.lastError = error instanceof Error ? error.message : String(error);
+    // ready 与 failed 都放行 whenIdle 的等待(后者由 whenIdle 返回 false)
+    if (status !== "recovering" && this.readyWaiters.length) {
+      const waiters = this.readyWaiters;
+      this.readyWaiters = [];
+      for (const w of waiters) w();
+    }
     if (changed || error) this.options.onStatus?.(status, error);
   }
 

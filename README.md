@@ -39,6 +39,7 @@ npm install @geodive/core @geodive/three three
 | `@geodive/data` | 无 | [数据层](packages/data/README.md)：区域数据从哪来、怎么拼接、底图瓦片在哪 |
 | `@geodive/core` | `@geodive/data` | [引擎层](packages/core/README.md)：下钻、图层、数据绑定、事件；同时转出 `@geodive/data` 的全部导出 |
 | `@geodive/three` | `@geodive/core`，peer `three >= 0.170` | [渲染层](packages/three/README.md)：three.js 场景 |
+| `geodive` | 无（可选 peer `three`） | [单文件合集](packages/geodive/README.md)：上面三个包打成一个自包含的包，适合内网 / 离线交付 |
 
 依赖只向下。只用引擎层的话，可以自己写渲染器，比如 SVG 或 MapLibre：实现 `SceneAdapter.update(frame)` 即可。
 
@@ -86,13 +87,14 @@ engine.on("select", ({ region }) => openDetailPanel(region));
 
 ## 安装
 
-三个包都发布在 npm 公共仓库，按需要的层级安装：
+所有包都发布在 npm 公共仓库，按需要的层级安装：
 
 | 用途 | 安装 |
 |---|---|
 | 完整能力：数据 + 引擎 + three.js 大屏场景 | `@geodive/core` `@geodive/three` `three` |
 | 只要数据层 + 引擎层，自己写渲染器（SVG / MapLibre / Canvas …） | `@geodive/core` |
 | 只做数据处理（如在 Node 里预处理边界、转换坐标系） | `@geodive/data` |
+| 内网 / 离线交付，或只想要一个依赖 | `geodive` `three`（见[离线 / 内网环境](#离线--内网环境)） |
 
 ```bash
 # npm
@@ -119,7 +121,7 @@ import { SceneHost } from "@geodive/three";
 
 ### 版本与升级
 
-- 三个包始终同版本发布，升级时一起升：
+- 所有包始终同版本发布，升级时一起升：
 
   ```bash
   pnpm up "@geodive/*" --latest    # npm:npm install @geodive/core@latest @geodive/three@latest
@@ -171,38 +173,86 @@ npx cnpm sync @geodive/data @geodive/core @geodive/three                      # 
 
 ### 离线 / 内网环境
 
-完全不能访问 npm（及镜像）时，可以从源码把包打成 `.tgz` 放进使用方仓库：
+用单文件包 `geodive`：数据层、引擎层、渲染层打在一个包里，包内没有对其他 `@geodive` 包的依赖，**一个 `.tgz` + `three` 就能装上，不需要 `overrides`**。
 
-```bash
-pnpm pack:to ../your-project/vendor/geo   # 会先跑类型检查和测试,输出三个 .tgz
+1. 从 [GitHub Releases](https://github.com/kongusen/geo-engine/releases) 下载对应版本的 `geodive-x.y.z.tgz`（每次发版自动附上），或在本仓库里 `pnpm pack:to <目录>` 自己打。
+2. 放进使用方仓库（如 `vendor/`），引用它：
+
+   ```jsonc
+   {
+     "dependencies": {
+       "geodive": "file:vendor/geodive-0.1.2.tgz",
+       "three": "0.187.0"
+     }
+   }
+   ```
+
+3. 导入：
+
+   ```ts
+   import { GeoEngine, datavSource, SceneHost, basemap } from "geodive"; // 全部能力
+   import { GeoEngine } from "geodive/core";                            // 只要数据层 + 引擎层,不加载 three
+   ```
+
+升级时只换这一个文件并改版本号。
+
+- **有私有仓库（Nexus / Harbor / Verdaccio）时**更省事：把仓库配置成代理 npmjs，直接 `npm install geodive` 或 `@geodive/*`；不能代理时，用 `npm publish geodive-x.y.z.tgz --registry <私有仓库地址>` 把下载的包推上去，之后升级只改版本号。
+- **仍想分包使用**（`@geodive/data` / `core` / `three`）也可以：Releases 里同样附有这三个 `.tgz`，但包之间互相依赖，要同时在 `dependencies` 和 `overrides`（yarn 为 `resolutions`）里都指向本地文件，否则子包会去 registry 找。
+
+## 场景配方
+
+**省级大屏 + 在线底图**：底图不需要调参，任何层级、容器尺寸都铺满视野。
+
+```ts
+engine.setLayers([
+  basemap(amapTiles(), { style: { invert: 1, grayscale: 1, tint: "accent" }, visible: { minDepth: 2 } }),
+  { id: "count", type: "choropleth", data: { values, domain: [0, max] } },   // 计数类数据给 domain,色阶稳定
+]);
+await host.drillTo("530000");
 ```
 
-```jsonc
-// 使用方 package.json(pnpm)
-{
-  "dependencies": {
-    "@geodive/data": "file:vendor/geo/geodive-data-0.1.0.tgz",
-    "@geodive/core": "file:vendor/geo/geodive-core-0.1.0.tgz",
-    "@geodive/three": "file:vendor/geo/geodive-three-0.1.0.tgz",
-    "three": "0.187.0"
-  },
-  // 包之间的依赖也要指向本地包,否则会去 npm 拉取
-  "pnpm": {
-    "overrides": {
-      "@geodive/data": "file:vendor/geo/geodive-data-0.1.0.tgz",
-      "@geodive/core": "file:vendor/geo/geodive-core-0.1.0.tgz"
-    }
-  }
-}
+**内网瓦片代理**：URL 模板指向代理即可；代理慢时调大超时，失败的瓦片会自动退避重试。
+
+```ts
+xyzTiles("https://tiles.intranet/amap/{z}/{x}/{y}.png", { crs: "gcj02", timeoutMs: 30000, attribution: "© 高德地图" });
 ```
 
-npm 和 yarn 也有对应写法，分别是 `overrides` 和 `resolutions`。
+**列表点选 → 地图定位 → 推数据**：
+
+```ts
+await host.drillTo(cityId);                       // 下钻并等转场结束
+await host.flyTo({ position: item.position, zoom: 4 });  // 镜头对准选中的点位
+engine.setLayers(layersFor(cityId));              // 此时板块已就位,不会被转场覆盖
+```
+
+**点位名称只在选中时显示**：`{ type: "marker", data: { markers, labelMode: "active" } }`，选中项设 `active: true`。
+
+**首屏初始化**：
+
+```ts
+await engine.start();
+await host.drillTo(new URL(location.href).searchParams.get("region") ?? "530000", { timeoutMs: 15000 });
+```
+
+## 排查
+
+先打印 `host.diagnostics()`：宿主状态与最近一次失败原因、是否在转场、各图层自报状态（底图瓦片数 / 已加载 / 失败 / 级别 / 是否触达上限）、被忽略的图层、最近错误。
+
+| 现象 | 常见原因与处理 |
+|---|---|
+| 底图糊、注记像被放大的巨字 | 精细瓦片没加载成功，显示的是垫底的粗瓦片。看控制台 `[geodive] 底图瓦片加载失败` 与 `diagnostics` 里底图的 `failing` / `lastError`：超时调大 `timeoutMs`，跨域检查 CORS / 域名白名单 |
+| 底图整体偏糊或偏密 | `zoomOffset` 调整清晰度（+1 更清晰），不要用 `extent` 调 |
+| 控制台提示瓦片数达到 `maxTiles` | 画面需要的瓦片超过上限，调大 `maxTiles` 或减小 `zoomOffset` |
+| 某个图层没有显示 | `diagnostics().scene.ignoredLayers` 里有它：类型拼错，或自定义插件没有 `registerOverlay` |
+| 色阶全一个颜色 / 1 和 2 同色 | 计数类稀疏数据给 `domain: [0, max]`（自动切线性分级），或显式 `method: "linear"` |
+| `await` 之后马上推数据被转场覆盖 | 用 `await host.drillTo(id)` 或 `await host.whenIdle()`，不要按 `transitionMs` 猜时间 |
+| 大屏黑屏后自己恢复 | WebGL 上下文丢失后 `SceneHost` 自动重建，属正常；频繁出现看 `diagnostics().host.builds` 与显卡驱动 |
 
 ## 开发
 
 ```bash
 pnpm install
-pnpm test            # 三个包的单元测试
+pnpm test            # 各包的单元测试(含单文件包的构建校验)
 pnpm typecheck
 pnpm playground      # http://localhost:5199(离线演示)、/lazy.html(按需加载演示,?tk=<天地图 key>)
 pnpm visual-check    # 画面回归:关键转场逐帧检查黑屏 / 白屏 / 空画面,约 1 分钟
@@ -217,12 +267,12 @@ pnpm soak --minutes 600 --lose-every 20   # 长时间运行巡检(资源是否�
 推送 `v*` tag 即发布，流程见 [.github/workflows/release.yml](.github/workflows/release.yml)。
 
 ```bash
-pnpm version:set 0.2.0          # 三个包统一改版本号
+pnpm version:set 0.2.0          # 所有包统一改版本号
 git commit -am "chore: release v0.2.0"
 git tag v0.2.0 && git push origin main v0.2.0
 ```
 
-- 三个包始终保持同一版本号。tag 与包版本对不上时发布会直接失败。
+- 所有包（含单文件合集 `geodive`）始终保持同一版本号，`pnpm version:set` 会一起改。tag 与包版本对不上时发布会直接失败。
 - 发布前在 CI 里跑类型检查、单元测试和构建。改了场景或着色器的，打 tag 前先在本地跑 `pnpm visual-check`。
 - 预发布版本（如 `v0.2.0-beta.1`）发布到 npm 的 `next` dist-tag，正式版发布到 `latest`。
 - 已经发布过的版本会跳过，所以对同一 tag 重跑工作流是安全的。npm 上的版本发布后不能覆盖，内容有改动就升版本号。

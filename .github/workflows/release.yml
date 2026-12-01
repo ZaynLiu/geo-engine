@@ -1,6 +1,7 @@
 name: Release
 
-# 推送 vX.Y.Z / vX.Y.Z-pre tag 即发布三个包到 npm,并创建 GitHub Release。
+# 推送 vX.Y.Z / vX.Y.Z-pre tag 即发布四个包到 npm(@geodive/data、core、three 与单文件合集 geodive),
+# 并创建 GitHub Release,附上各包的 .tgz。
 # 认证使用 npm trusted publishing(GitHub OIDC),npm 上为三个包配置的可信发布者须指向本文件 release.yml 与环境 npm。
 on:
   push:
@@ -41,7 +42,7 @@ jobs:
             echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > "$HOME/.npmrc"
             echo "::warning::正在使用 NPM_TOKEN 发布。配置 trusted publishing 后请删除该 secret。"
           fi
-          node scripts/release.mjs --tag "$GITHUB_REF_NAME"
+          node scripts/release.mjs --tag "$GITHUB_REF_NAME" --out release-assets
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,3 +50,5 @@ jobs:
           flags="--generate-notes --verify-tag"
           case "$GITHUB_REF_NAME" in *-*) flags="$flags --prerelease" ;; esac
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" $flags
+          # 附上四个 .tgz:内网 / 离线环境直接下载,不需要访问 npm(单文件包 geodive-x.y.z.tgz 一个即可)
+          gh release upload "$GITHUB_REF_NAME" release-assets/*.tgz --clobber

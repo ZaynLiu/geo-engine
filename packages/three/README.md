@@ -58,7 +58,7 @@ await engine.start();
 | `viewportInset` | 无 | 平面视口四周留白 `{ top, right, bottom, left }`（CSS px）。全屏地图四周有 HUD 浮层时，让板块居中在中间的可见窗口里 |
 | `bloom` | true | 泛光；背景透明（`theme.background: null`）时自动关闭 |
 | `transitionMs` | 1200 | 下钻转场时长；地球 ↔ 平面转场约为它的 1.9 倍 |
-| `decor` | true | 底部装饰网格与扫描环 |
+| `decor` | true | 底部装饰网格（铺满视野、随距离淡出，任何容器宽高比都不露边）与扫描环 |
 | `maxPixelRatio` | 2 | 设备像素比上限，4K 大屏可以调低以保证帧率 |
 | `overlays` | — | 额外的叠加图层插件；与内置插件 `type` 相同时会覆盖内置的 |
 | `overlayZoomFade` | `[0.45, 0.2]` | 镜头远近于层级默认视距的一定比例时，叠加效果淡出，避免飞线等效果在下钻途中被放大成满屏光斑；`false` 关闭 |
@@ -81,6 +81,8 @@ const host = new SceneHost(sceneOptions, {
 
 - **上下文丢失**：显卡重置、休眠唤醒等会导致 WebGL 上下文丢失。超过 `restoreWaitMs` 仍未恢复时，SceneHost 会在新画布上重建场景。引擎状态（层级、图层）不受影响。
 - **状态保持**：通过 `host` 调用的 `setAccent`、`setLabelsVisible`、`setViewportInset`、`setHighlight`、`registerOverlay`，重建后会自动恢复。
+- **等转场结束再做事**：`await host.drillTo(id)` 跳到区域并等转场结束；`await host.whenIdle({ timeoutMs? })` 等当前转场与镜头动画结束。两者都不会无限挂起：已空闲时立即返回，等待期间场景重建会继续等新场景，宿主 `failed` 时返回 `false`。
+- **排查**：`host.diagnostics()` 汇总宿主状态（含最近一次失败原因）、转场状态、各图层自报状态（如底图瓦片加载情况）、被忽略的图层与最近错误。"为什么没显示 / 为什么卡住"先打印它。
 - **其他接口**：`host.scene`（当前场景实例）、`host.state`、`host.rebuild()`、`host.dispose()`。
 - **页面不可见时**，场景停止渲染。
 
@@ -104,7 +106,9 @@ const host = new SceneHost(sceneOptions, {
 | `resetView(animate = true)` | 恢复当前层级的默认适配视角，返回 `Promise<void>` |
 | `on(event, handler)` | 订阅统一场景事件：`click` / `hover` / `mapclick` / `camerachange` / `transitionstart` / `transitionend` |
 | `onLayer(layerId, "click" \| "hover", handler)` | 按图层 id 订阅点击或悬停事件（离开该图层时自动派发 `null`） |
-| `whenIdle()` | 返回在当前转场结束后 resolve 的 Promise |
+| `whenIdle({ timeoutMs? })` | 等层级转场与镜头动画全部结束，返回 `Promise<boolean>`（是否等到了空闲）。已空闲立即返回，场景释放时也会返回，不会挂起 |
+| `drillTo(id, { timeoutMs? })`（仅 SceneHost） | `engine.drill.drillTo` + `whenIdle` 的合并写法，适合"列表点选 → 地图到位后再推数据" |
+| `diagnostics()` | 运行状态汇总（见上文"排查"） |
 | `registerOverlay(plugin)` | 注册叠加图层插件 |
 | `stats()` | 运行状态快照：模式、焦点、是否在转场中（`busy` / `transitioning`）、fps、几何体 / 纹理 / 着色器数、draw call、三角形数、标签 DOM 数、叠加图层数、上下文是否丢失 |
 | `dispose()` | 释放场景 |
@@ -117,10 +121,10 @@ const host = new SceneHost(sceneOptions, {
 
 | type | 场景 | data |
 |---|---|---|
-| `choropleth` | 平面 | `{ values: Record<regionId, number>, unit?, method?, extrudeByValue = true, domain?, flatPosition? }`：板块按数值着色、挤出。`method` 缺省时，值不少于 5 个用分位数，否则线性；可传 `domain: [min, max]` 或 `flatPosition`（默认 0.55）避免所有值相同时色阶塌缩 |
+| `choropleth` | 平面 | `{ values: Record<regionId, number>, unit?, method?, extrudeByValue = true, domain?, flatPosition? }`：板块按数值着色、挤出。`method` 缺省时自动选择：传了 `domain`、数据稀疏或重复值多（如大部分为 0 的计数）时线性，取值分散时分位数（规则见 `defaultClassifyMethod`）。`domain: [min, max]` 固定色阶，`flatPosition`（默认 0.55）为所有值相同时的色阶位置 |
 | `label` | 平面 / 地球 | `{ showValue?, format?(value, unit) }`：区域名称与数值，自动避让 |
 | `point` | 平面 / 地球 | `{ points: [{ id, name, position, label?, color?, size?, meta? }], size?, minPixelSize = 8 }`：脉冲点位（亦兼容 `style.pointSize`），按 `minPixelSize` 保底屏幕像素直径。平面场景只显示落在当前板块内的点；通过 `onLayer(id, ...)` 或 `on("click" / "hover")` 拾取 |
-| `marker` | 平面 / 地球 | `{ markers: [{ id, position, name?, category?, icon?, shape?, color?, sizePx = 28, badge?, label?, active?, meta? }], icon?, shape?, color?, sizePx?, clipToRegions = false, labelOnHover = false }`：Sprite 自定义图标/多分类点位（同图标/形状复用纹理、支持增量 `update()`），屏幕像素等大且支持统一拾取 |
+| `marker` | 平面 / 地球 | `{ markers: [{ id, position, name?, category?, icon?, shape?, color?, sizePx = 28, badge?, label?, active?, meta? }], icon?, shape?, color?, sizePx?, clipToRegions = false, labelMode = "always" }`：Sprite 自定义图标/多分类点位（同图标/形状复用纹理、支持增量 `update()`），屏幕像素等大且支持统一拾取。`labelMode`：`"always"` 一直显示文字；`"hover"` 悬停或 `active` 时显示；`"active"` 只显示 `active` 的点位；`"none"` 不显示（`labelOnHover: true` 是 `"hover"` 的旧写法） |
 | `line` | 平面 | `{ lines: Position[][], color?, width? }`：线状装饰，例如 `datavSource().decorations()` 取出的九段线 |
 | `flow` | 平面 / 地球 | `{ flows: [{ from, to, value?, color? }], color?, speed?, arcHeight?, width?, trail?, endpoints? }`：OD 飞线，带彗星拖尾 |
 | `bar` | 平面 / 地球 | `{ bars: [{ position? \| regionId?, value, label?, color? }], unit?, maxHeight?, width?, color?, showValue?, format? }`：3D 数值柱 |
@@ -144,20 +148,27 @@ import { basemap } from "@geodive/three";
 engine.setLayers([
   basemap(tianditu({ key, attribution: "© 天地图 GS(XXXX)XXXX号" }), {   // 底图 + 注记,自下而上
     style: { invert: 1, grayscale: 1, tint: "accent", tintAmount: 0.55, brightness: 0.85 },  // 深色大屏配浅色矢量底图
-    extent: 3,          // 铺设范围:当前层级范围的倍数(再按视野裁剪)
-    zoomOffset: 0,      // 正数更清晰、瓦片更多
-    maxTiles: 80,       // 每个图层、每一级的瓦片上限,超过时自动降一级
-    id: "basemap",
     visible: { minDepth: 3 },   // 只需在这里声明第几层进入详图;plateStyle 默认 "auto" 会自动切为镂空轮廓
-    plateStyle: "outline",       // 也可显式指定该底图激活时偏好的板块模式
   }),
   ...
 ]);
 ```
 
-- **选瓦片**：缩放级别按屏幕分辨率自动选择，只加载视野内的瓦片。最底层还会多加载一层粗三级的瓦片垫底，精细瓦片没到之前先显示模糊版本。注记层不会这样垫底，否则放大后会出现巨大的模糊文字。
+**一般不需要任何调参**：任何层级、任何容器尺寸下底图都铺满视野，瓦片约以原生尺寸显示。
+
+- **选瓦片**：每块瓦片按它在屏幕上的大小单独选级别（四叉树），倾斜视角下近处清晰、远处用低级别，视野外的瓦片不加载。瓦片数上限按画布面积自动估算。
+- **加载顺序与垫底**：屏幕中心优先加载；最底层图层再垫一层粗三级的瓦片，精细瓦片到达前先显示模糊版本（注记层不垫底，否则放大后是巨大的模糊文字）。如果画面长时间停在"糊"的状态，通常是精细瓦片加载失败，看控制台警告或 `host.diagnostics()`。
+- **网络**：单块瓦片超时缺省 15 秒（`TileSource.timeoutMs`），超时与失败的瓦片按 1s、2s、4s…30s 退避自动重试，镜头静止时也会重试。每个瓦片源第一次失败时在控制台警告一次，带上地址与原因（超时 / HTTP 状态 / 跨域）。
+- **可选参数**（都有合理缺省）：
+
+  | 参数 | 作用 | 缺省 |
+  |---|---|---|
+  | `zoomOffset` | 清晰度：`+1` 用高一级瓦片（更清晰、注记更小，瓦片约 4 倍），`-1` 反之 | `0` |
+  | `maxTiles` | 每个瓦片图层的瓦片数上限；达到上限时部分区域用低一级瓦片，并在控制台警告一次 | 按画布面积估算 |
+  | `extent` | 镜头倾斜到能看见地平线时，最远铺到当前层级范围的几倍。**不影响清晰度**，也不会裁掉视野内的区域 | `3` |
+
 - **纠偏**：GCJ-02 的瓦片（如高德）逐顶点纠偏到 WGS84，和区域边界对齐。
-- **缓存**：纹理在各层级之间共享（LRU 上限 320 张），下钻、上卷不会重复下载。`basemapCacheStats()` 可以查看缓存状态。
+- **缓存**：纹理在各层级之间共享（LRU 上限 320 张），下钻、上卷不会重复下载。`basemapCacheStats()` 查看全局缓存与累计成功 / 失败 / 超时次数；单个图层的情况（瓦片数、已加载、失败、当前级别范围、是否触达上限）在 `diagnostics().scene.layers` 里。
 - **着色**（`style`）：
   - `opacity`、`invert`、`grayscale`、`tint`（颜色，或 `"accent"` 跟随主色）、`tintAmount`、`brightness`。
   - `maxLuminance`，默认 0.6：亮度上限。它让底图不参与泛光，避免浅色底图整片过曝；关闭了泛光的场景可以设为 1。

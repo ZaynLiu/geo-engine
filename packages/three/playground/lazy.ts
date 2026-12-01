@@ -66,12 +66,20 @@ const STYLES: Record<string, BasemapStyle> = {
   img: { grayscale: 0.6, tint: "accent", tintAmount: 0.35, brightness: 0.55 },
 };
 let provider = Object.keys(providers)[0];
+/** 底图参数调试:?bm={"extent":3,"zoomOffset":1,"maxTiles":520}(JSON,透传给 basemap())。 */
+const basemapOptions = (() => {
+  try {
+    return JSON.parse(new URL(location.href).searchParams.get("bm") ?? "{}") as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+})();
 let dash: LayerSpec | null = null;
 const applyLayers = () => {
   const sources = providers[provider];
   const style = provider.includes("影像") ? STYLES.img : STYLES.vec;
   engine.setLayers([
-    ...(sources ? [basemap(sources, { style })] : []),
+    ...(sources ? [basemap(sources, { style, ...basemapOptions })] : []),
     { id: "labels", type: "label", data: { showValue: false } },
     ...(dash ? [dash] : []),
   ]);

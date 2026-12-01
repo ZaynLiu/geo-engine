@@ -116,6 +116,23 @@ function jenksBreaks(sorted: number[], k: number): number[] {
 }
 
 /** 对数值分级,用于填色、挤出高度、气泡大小和图例。 */
+/**
+ * 未指定分级方式时的缺省选择。分位数能拉开色差,但只适合取值分散的数据:
+ * - 给了 domain(固定色阶)→ linear;
+ * - 少于 5 个值、不同取值少于 5 个,或同一取值占 40% 以上(如大部分为 0 的计数)→ linear,
+ *   否则分位点会挤在一起,把 1 和 2 并进同一色档;
+ * - 其余 → quantile。
+ */
+export function defaultClassifyMethod(values: number[], options?: ClassifyOptions): ClassifyMethod {
+  if (options?.domain) return "linear";
+  if (values.length < 5) return "linear";
+  const counts = new Map<number, number>();
+  for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
+  if (counts.size < 5) return "linear";
+  const top = Math.max(...counts.values());
+  return top / values.length >= 0.4 ? "linear" : "quantile";
+}
+
 export function classify(values: number[], method: ClassifyMethod = "linear", classes = 5, options?: ClassifyOptions): Classification {
   const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
   const hasDomain = !!options?.domain && Number.isFinite(options.domain[0]) && Number.isFinite(options.domain[1]) && options.domain[1] > options.domain[0];

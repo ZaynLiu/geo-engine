@@ -24,8 +24,10 @@ export interface TileSource {
   crs?: "wgs84" | "gcj02";
   /** 数据版权 / 审图号,显示在画面角标。 */
   attribution?: string;
-  /** 自定义加载(返回可作纹理的图像)。缺省按 url 以 CORS 方式请求。 */
+  /** 自定义加载(返回可作纹理的图像)。缺省按 url 以 CORS 方式请求。超时后 signal 会被中止。 */
   load?: (tile: TileCoord, signal: AbortSignal) => Promise<TexImageSource>;
+  /** 单块瓦片的请求超时(毫秒),缺省 15000。超时按失败处理并自动退避重试,不会长期占用并发名额。 */
+  timeoutMs?: number;
 }
 
 export interface TileCoord {

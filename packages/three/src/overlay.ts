@@ -62,6 +62,8 @@ export interface OverlayInstance {
   pick?(raycaster: THREE.Raycaster): OverlayPickHit | null;
   /** 场景悬停命中或离开当前插件元素时的回调。 */
   onHover?(hit: OverlayPickHit | null): void;
+  /** 运行状态(排查用),汇总进 SceneHost / GeoScene 的 diagnostics()。 */
+  diagnostics?(): Record<string, unknown>;
   dispose(): void;
 }
 
