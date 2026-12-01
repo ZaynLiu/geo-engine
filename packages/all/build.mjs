@@ -51,4 +51,4 @@ for (const layer of LAYERS) {
 writeFileSync(join(dist, "index.d.ts"), 'export * from "./types/core/index.js";\nexport * from "./types/three/index.js";\n');
 writeFileSync(join(dist, "core.d.ts"), 'export * from "./types/core/index.js";\n');
 cpSync(join(packages, "..", "LICENSE"), join(here, "LICENSE"));
-console.log(`geodive 构建完成:${walk(dist).filter((f) => f.endsWith(".js")).map((f) => relative(here, f)).join(", ")}`);
+console.log(`@geodive/all 构建完成:${walk(dist).filter((f) => f.endsWith(".js")).map((f) => relative(here, f)).join(", ")}`);

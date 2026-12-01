@@ -1,8 +1,8 @@
 {
-  "name": "geodive",
-  "version": "0.1.2",
+  "name": "@geodive/all",
+  "version": "0.1.3",
   "type": "module",
-  "description": "geodive in one package: @geodive/data + @geodive/core + @geodive/three bundled into a single self-contained ESM file. For intranet / offline delivery — one tarball, no inter-package dependencies to resolve.",
+  "description": "geodive in one package (@geodive/all): @geodive/data + @geodive/core + @geodive/three bundled into a single self-contained ESM file. For intranet / offline delivery — one tarball, no inter-package dependencies to resolve.",
   "keywords": [
     "gis",
     "map",
@@ -12,12 +12,12 @@
     "3d-map"
   ],
   "license": "MIT",
-  "homepage": "https://github.com/kongusen/geo-engine/tree/main/packages/geodive#readme",
+  "homepage": "https://github.com/kongusen/geo-engine/tree/main/packages/all#readme",
   "bugs": "https://github.com/kongusen/geo-engine/issues",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/kongusen/geo-engine.git",
-    "directory": "packages/geodive"
+    "directory": "packages/all"
   },
   "exports": {
     ".": {

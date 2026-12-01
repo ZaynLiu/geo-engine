@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 校验单文件包:不残留 @geodive/* 引用;geodive/core 不加载 three;类型声明自洽(严格模式下可编译)。
+// 校验单文件包:不残留 @geodive/* 引用;@geodive/all/core 不加载 three;类型声明自洽(严格模式下可编译)。
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, statSync, writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,7 +18,7 @@ const leaked = walk(dist).filter((f) => /\.(js|d\.ts)$/.test(f) && /["']@geodive
 if (leaked.length) fail(`仍引用 @geodive/*:${leaked.join(", ")}`);
 
 const core = await import(join(dist, "core.js"));
-if (typeof core.GeoEngine !== "function" || typeof core.datavSource !== "function") fail("geodive/core 缺少引擎或数据层导出");
+if (typeof core.GeoEngine !== "function" || typeof core.datavSource !== "function") fail("@geodive/all/core 缺少引擎或数据层导出");
 const chunkImportsThree = (file, seen = new Set()) => {
   if (seen.has(file)) return false;
   seen.add(file);
@@ -26,7 +26,7 @@ const chunkImportsThree = (file, seen = new Set()) => {
   if (/from\s*["']three/.test(text)) return true;
   return [...text.matchAll(/from\s*["'](\.[^"']+)["']/g)].some(([, rel]) => chunkImportsThree(join(dirname(file), rel), seen));
 };
-if (chunkImportsThree(join(dist, "core.js"))) fail("geodive/core 间接引用了 three");
+if (chunkImportsThree(join(dist, "core.js"))) fail("@geodive/all/core 间接引用了 three");
 
 const full = readFileSync(join(dist, "index.js"), "utf8");
 if (!/from\s*["']three["']/.test(full) && !walk(dist).some((f) => f.endsWith(".js") && /from\s*["']three["']/.test(readFileSync(f, "utf8")))) fail("全量入口没有引用 three(打包配置异常)");
@@ -46,4 +46,4 @@ try {
 } catch (error) {
   fail(`类型声明无法编译:\n${error.stdout}`);
 }
-console.log("✓ geodive 单文件包校验通过");
+console.log("✓ @geodive/all 单文件包校验通过");

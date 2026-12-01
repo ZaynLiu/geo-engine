@@ -7,7 +7,7 @@
 | 文件 | 触发 | 做什么 |
 |---|---|---|
 | [ci.yml](.github/workflows/ci.yml) | push 到 main、PR | 类型检查、单元测试、构建、发布演练（`npm publish --dry-run`） |
-| [release.yml](.github/workflows/release.yml) | 推送 `v*` tag | 校验 tag 与版本号 → 类型检查、测试 → 按 data → core → three → geodive 顺序发布 → 创建 GitHub Release 并附上四个 `.tgz` |
+| [release.yml](.github/workflows/release.yml) | 推送 `v*` tag | 校验 tag 与版本号 → 类型检查、测试 → 按 data → core → three → all 顺序发布 → 创建 GitHub Release 并附上四个 `.tgz` |
 
 发布逻辑在 [scripts/release.mjs](scripts/release.mjs)，本地可以演练：
 
@@ -40,7 +40,7 @@ npm 的可信发布者（trusted publisher）只能在**已存在的包**上配�
 
 ### 3. 切换到 trusted publishing
 
-对 `@geodive/data`、`@geodive/core`、`@geodive/three`、`geodive` 四个包分别操作：npm 包页面 → Settings → **Trusted Publisher** → GitHub Actions：
+对 `@geodive/data`、`@geodive/core`、`@geodive/three`、`@geodive/all` 四个包分别操作：npm 包页面 → Settings → **Trusted Publisher** → GitHub Actions：
 
 | 字段 | 值 |
 |---|---|
@@ -69,7 +69,7 @@ GitHub → Settings → Environments → `npm` → Required reviewers。设置�
 
 ## 新增包
 
-可信发布者只能配置在已存在的包上。新增一个发布包（如 `geodive` 单文件合集）时：
+可信发布者只能配置在已存在的包上。新增一个发布包（如 `@geodive/all` 单文件合集）时：
 
 1. 把目录加进 [scripts/packages.mjs](scripts/packages.mjs) 的 `PACKAGES`（按依赖顺序）。
 2. 第一次发布仍需要 `NPM_TOKEN`（见上文"首次发布"）。

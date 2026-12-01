@@ -39,7 +39,7 @@ npm install @geodive/core @geodive/three three
 | `@geodive/data` | 无 | [数据层](packages/data/README.md)：区域数据从哪来、怎么拼接、底图瓦片在哪 |
 | `@geodive/core` | `@geodive/data` | [引擎层](packages/core/README.md)：下钻、图层、数据绑定、事件；同时转出 `@geodive/data` 的全部导出 |
 | `@geodive/three` | `@geodive/core`，peer `three >= 0.170` | [渲染层](packages/three/README.md)：three.js 场景 |
-| `geodive` | 无（可选 peer `three`） | [单文件合集](packages/geodive/README.md)：上面三个包打成一个自包含的包，适合内网 / 离线交付 |
+| `@geodive/all` | 无（可选 peer `three`） | [单文件合集](packages/all/README.md)：上面三个包打成一个自包含的包，适合内网 / 离线交付 |
 
 依赖只向下。只用引擎层的话，可以自己写渲染器，比如 SVG 或 MapLibre：实现 `SceneAdapter.update(frame)` 即可。
 
@@ -94,7 +94,7 @@ engine.on("select", ({ region }) => openDetailPanel(region));
 | 完整能力：数据 + 引擎 + three.js 大屏场景 | `@geodive/core` `@geodive/three` `three` |
 | 只要数据层 + 引擎层，自己写渲染器（SVG / MapLibre / Canvas …） | `@geodive/core` |
 | 只做数据处理（如在 Node 里预处理边界、转换坐标系） | `@geodive/data` |
-| 内网 / 离线交付，或只想要一个依赖 | `geodive` `three`（见[离线 / 内网环境](#离线--内网环境)） |
+| 内网 / 离线交付，或只想要一个依赖 | `@geodive/all` `three`（见[离线 / 内网环境](#离线--内网环境)） |
 
 ```bash
 # npm
@@ -173,15 +173,15 @@ npx cnpm sync @geodive/data @geodive/core @geodive/three                      # 
 
 ### 离线 / 内网环境
 
-用单文件包 `geodive`：数据层、引擎层、渲染层打在一个包里，包内没有对其他 `@geodive` 包的依赖，**一个 `.tgz` + `three` 就能装上，不需要 `overrides`**。
+用单文件包 `@geodive/all`：数据层、引擎层、渲染层打在一个包里，包内没有对其他 `@geodive` 包的依赖，**一个 `.tgz` + `three` 就能装上，不需要 `overrides`**。
 
-1. 从 [GitHub Releases](https://github.com/kongusen/geo-engine/releases) 下载对应版本的 `geodive-x.y.z.tgz`（每次发版自动附上），或在本仓库里 `pnpm pack:to <目录>` 自己打。
+1. 从 [GitHub Releases](https://github.com/kongusen/geo-engine/releases) 下载对应版本的 `geodive-all-x.y.z.tgz`（每次发版自动附上），或在本仓库里 `pnpm pack:to <目录>` 自己打。
 2. 放进使用方仓库（如 `vendor/`），引用它：
 
    ```jsonc
    {
      "dependencies": {
-       "geodive": "file:vendor/geodive-0.1.2.tgz",
+       "@geodive/all": "file:vendor/geodive-all-0.1.3.tgz",
        "three": "0.187.0"
      }
    }
@@ -190,13 +190,13 @@ npx cnpm sync @geodive/data @geodive/core @geodive/three                      # 
 3. 导入：
 
    ```ts
-   import { GeoEngine, datavSource, SceneHost, basemap } from "geodive"; // 全部能力
-   import { GeoEngine } from "geodive/core";                            // 只要数据层 + 引擎层,不加载 three
+   import { GeoEngine, datavSource, SceneHost, basemap } from "@geodive/all"; // 全部能力
+   import { GeoEngine } from "@geodive/all/core";                            // 只要数据层 + 引擎层,不加载 three
    ```
 
 升级时只换这一个文件并改版本号。
 
-- **有私有仓库（Nexus / Harbor / Verdaccio）时**更省事：把仓库配置成代理 npmjs，直接 `npm install geodive` 或 `@geodive/*`；不能代理时，用 `npm publish geodive-x.y.z.tgz --registry <私有仓库地址>` 把下载的包推上去，之后升级只改版本号。
+- **有私有仓库（Nexus / Harbor / Verdaccio）时**更省事：把仓库配置成代理 npmjs，直接 `npm install @geodive/all` 或按层安装 `@geodive/*`；不能代理时，用 `npm publish geodive-all-x.y.z.tgz --registry <私有仓库地址>` 把下载的包推上去，之后升级只改版本号。
 - **仍想分包使用**（`@geodive/data` / `core` / `three`）也可以：Releases 里同样附有这三个 `.tgz`，但包之间互相依赖，要同时在 `dependencies` 和 `overrides`（yarn 为 `resolutions`）里都指向本地文件，否则子包会去 registry 找。
 
 ## 场景配方
@@ -272,7 +272,7 @@ git commit -am "chore: release v0.2.0"
 git tag v0.2.0 && git push origin main v0.2.0
 ```
 
-- 所有包（含单文件合集 `geodive`）始终保持同一版本号，`pnpm version:set` 会一起改。tag 与包版本对不上时发布会直接失败。
+- 所有包（含单文件合集 `@geodive/all`）始终保持同一版本号，`pnpm version:set` 会一起改。tag 与包版本对不上时发布会直接失败。
 - 发布前在 CI 里跑类型检查、单元测试和构建。改了场景或着色器的，打 tag 前先在本地跑 `pnpm visual-check`。
 - 预发布版本（如 `v0.2.0-beta.1`）发布到 npm 的 `next` dist-tag，正式版发布到 `latest`。
 - 已经发布过的版本会跳过，所以对同一 tag 重跑工作流是安全的。npm 上的版本发布后不能覆盖，内容有改动就升版本号。
